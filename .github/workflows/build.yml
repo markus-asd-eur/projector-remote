@@ -20,7 +20,9 @@ jobs:
           xcodebuild -version
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: |
+          set -o pipefail
+          xcodegen generate 2>&1 | tee gen.log
 
       - name: Build (unsigned, Sideloadly signs it)
         id: build
@@ -54,6 +56,7 @@ jobs:
           mkdir -p /tmp/result
           grep -E ": error:|error: |BUILD (SUCCEEDED|FAILED)" build.log | head -300 > /tmp/result/errors.txt || true
           tail -400 build.log > /tmp/result/build-tail.txt || true
+          cp gen.log /tmp/result/xcodegen.txt || true
           echo "${{ steps.build.outcome }} ${{ github.sha }}" > /tmp/result/status.txt
           if [ -f out/ProjectorRemote.ipa ]; then cp out/ProjectorRemote.ipa /tmp/result/; fi
           git config user.name "build-bot"
