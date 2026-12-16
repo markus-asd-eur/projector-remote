@@ -1,0 +1,71 @@
+name: Build iOS app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned, Sideloadly signs it)
+        id: build
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild -project ProjectorRemote.xcodeproj \
+            -target ProjectorRemote \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Package .ipa
+        if: steps.build.outcome == 'success'
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Release-iphoneos/ProjectorRemote.app out/Payload/
+          cd out && zip -qry ProjectorRemote.ipa Payload
+
+      - name: Upload .ipa
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectorRemote-ipa
+          path: out/ProjectorRemote.ipa
+
+      - name: Publish result to build-output branch
+        if: always()
+        run: |
+          mkdir -p /tmp/result
+          grep -E ": error:|error: |BUILD (SUCCEEDED|FAILED)" build.log | head -300 > /tmp/result/errors.txt || true
+          tail -400 build.log > /tmp/result/build-tail.txt || true
+          echo "${{ steps.build.outcome }} ${{ github.sha }}" > /tmp/result/status.txt
+          if [ -f out/ProjectorRemote.ipa ]; then cp out/ProjectorRemote.ipa /tmp/result/; fi
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git checkout --orphan build-output
+          git rm -rfq . || true
+          git clean -fdxq
+          cp /tmp/result/* .
+          git add -A
+          git commit -qm "Build ${{ github.sha }}: ${{ steps.build.outcome }}"
+          git push -f origin build-output
+
+      - name: Fail if the build failed
+        if: steps.build.outcome != 'success'
+        run: exit 1
